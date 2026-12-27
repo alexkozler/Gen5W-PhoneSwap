@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.gen5w.phoneswap" android:versionCode="5" android:versionName="0.1.4">
+    <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="19" />
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <!-- The Gen5W KitKat framework checks running tasks under the caller's UID when finishing an activity. -->
+    <uses-permission android:name="android.permission.GET_TASKS" android:maxSdkVersion="19" />
+    <application android:label="Phone Swap" android:icon="@drawable/ic_phone_swap"
+        android:allowBackup="false" android:theme="@style/SwapDialog">
+        <uses-library android:name="com.broadcom.bt" android:required="false" />
+        <uses-library android:name="automotive" android:required="false" />
+        <activity android:name=".MainActivity" android:exported="true"
+            android:excludeFromRecents="true" android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
+    </application>
+</manifest>
