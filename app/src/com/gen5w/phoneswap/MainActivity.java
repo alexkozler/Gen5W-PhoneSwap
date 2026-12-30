@@ -1,244 +1,172 @@
 package com.gen5w.phoneswap;
 
 import android.app.Activity;
-import android.app.Dialog;
-import android.content.DialogInterface;
+import android.app.AlertDialog;
 import android.content.res.Configuration;
-import android.os.Bundle;
-import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
-import android.view.View;
-import android.widget.AdapterView;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+/**
+ * The phone popup over whatever is on the screen. It reads the car's phones when it opens and again after each event
+ * from the car, never on a timer. The car is asked on a worker thread; everything else runs on the main thread.
+ */
 public final class MainActivity extends Activity {
-    private static final long LOADING_GRACE_MS = 180;
-    private static final long REFRESH_MS = 1500;
-    private final Handler main = new Handler();
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private Projection projection;
-    private Dialog dialog;
-    private PhoneListAdapter rows;
-    private Projection.Snapshot snapshot;
-    private String notice = "Checking connected phones…";
-    private boolean visible;
-    private boolean reading;
-    private boolean switching;
-    private long openedAt;
-    private int attempts;
-    private boolean firstList;
-    private final Runnable periodicRead = new Runnable() {
-        @Override public void run() { refresh(); }
-    };
-    private final Runnable showLoading = new Runnable() {
-        @Override public void run() {
-            if (visible && dialog == null && !isFinishing()) showDialog();
-        }
-    };
+    private static final String TAG = "PhoneSwap";
+    private static final String WAITING = "Waiting for Bluetooth…";
 
-    @Override public void onCreate(Bundle state) {
-        super.onCreate(state);
-        projection = new StockProjection(this);
-        rows = new PhoneListAdapter();
-        openedAt = SystemClock.elapsedRealtime();
-    }
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final PhoneListAdapter rows = new PhoneListAdapter();
+    /** Null while the popup is closed, and on a head unit without wireless projection. */
+    private CarProjection car;
+    private AlertDialog dialog;
+    private PhoneList phones;
+    private boolean reading;
+    private boolean changedMeanwhile;
+    private boolean switching;
+    private boolean refused;
+    private long openedAt;
 
     @Override protected void onStart() {
         super.onStart();
-        visible = true;
-        // Start binding and fetching immediately. A fast response opens directly on the phone list.
-        refresh();
-        main.postDelayed(showLoading, LOADING_GRACE_MS);
+        openedAt = SystemClock.elapsedRealtime();
+        try {
+            car = new CarProjection(getApplicationContext(), () -> runOnUiThread(this::refresh));
+            refresh();
+        } catch (Exception | LinkageError unavailable) {
+            Log.w(TAG, "No wireless projection to work with", unavailable);
+            show(null, "Phone projection is unavailable on this head unit.");
+        }
     }
 
     @Override protected void onStop() {
-        visible = false;
-        main.removeCallbacks(periodicRead);
-        main.removeCallbacks(showLoading);
-        dismissDialog();
         super.onStop();
-        // The dialog belongs to the screen it was opened over.
+        if (car != null) {
+            car.close();
+            car = null;
+        }
+        dismissDialog();
+        // The popup belongs to the screen it was opened over.
         if (!isChangingConfigurations()) finish();
     }
 
     @Override protected void onDestroy() {
-        main.removeCallbacksAndMessages(null);
-        dismissDialog();
-        worker.shutdownNow();
+        // Not shutdownNow(): a phone that was tapped just before still gets its request.
+        worker.shutdown();
         super.onDestroy();
     }
 
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
-        if (visible && dialog != null && !isFinishing()) {
-            // Let the new dialog load the firmware's resources for the new configuration.
-            showDialog();
-        }
+        // A new popup takes the car's colors and sizes for the new configuration.
+        if (dialog != null && !isFinishing()) openDialog();
     }
 
-    private void showDialog() {
-        main.removeCallbacks(showLoading);
-        dismissDialog();
-        rows.update(snapshot, notice, switching);
-        dialog = NativeDialog.show(this, rows, new AdapterView.OnItemClickListener() {
-            @Override public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                if (!rows.isEnabled(position) || snapshot == null) return;
-                swap(rows.getItem(position), snapshot.profile);
+    /** Events come in bursts: those that arrive during a read make one more read together. */
+    private void refresh() {
+        if (car == null || switching) return;
+        if (reading) {
+            changedMeanwhile = true;
+            return;
+        }
+        reading = true;
+        changedMeanwhile = false;
+        CarProjection source = car;
+        worker.execute(() -> {
+            try {
+                PhoneList list = source.read();
+                runOnUiThread(() -> readDone(list, null));
+            } catch (Exception | LinkageError error) {
+                runOnUiThread(() -> readDone(null, error));
             }
         });
-        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override public void onDismiss(DialogInterface dismissed) { finish(); }
+    }
+
+    private void readDone(PhoneList list, Throwable error) {
+        reading = false;
+        if (car == null || switching || isFinishing()) return;
+        if (list != null) {
+            if (dialog == null) Log.i(TAG, "List after " + (SystemClock.elapsedRealtime() - openedAt) + " ms");
+            if (dialog == null || !list.equals(phones)) show(list, notice(list));
+        } else if (!changedMeanwhile) {
+            if (error instanceof CarProjection.NotReady) {
+                showWaiting();
+            } else {
+                Log.w(TAG, "Could not read the phones", error);
+                show(null, "Could not read the phones.");
+            }
+        }
+        if (changedMeanwhile) refresh();
+    }
+
+    /**
+     * On the first read the car's Bluetooth manager is usually still being bound, and the event that ends it is about
+     * to come. So this waits until the main thread has nothing else to do: most often the popup opens on the list.
+     */
+    private void showWaiting() {
+        if (dialog != null) {
+            show(null, WAITING);
+            return;
+        }
+        Looper.myQueue().addIdleHandler(() -> {
+            if (car != null && dialog == null && !reading && !isFinishing()) show(null, WAITING);
+            return false;
         });
+    }
+
+    private String notice(PhoneList list) {
+        return list.busy ? "Waiting for the current connection…"
+                : list.phones.isEmpty() ? "No paired phones."
+                : refused ? "The switch did not go through. Please try again." : null;
+    }
+
+    private void swap(PhoneList.Phone phone) {
+        switching = true;
+        refused = false;
+        CarProjection source = car;
+        int profile = phones.profile;
+        show(phones, "Switching phone…");
+        worker.execute(() -> {
+            try {
+                source.requestSwap(phone, profile);
+                Log.i(TAG, "Asked the car for " + PhoneListAdapter.projection(phone));
+                runOnUiThread(this::finish);
+            } catch (Exception | LinkageError error) {
+                Log.w(TAG, "The switch was not possible", error);
+                runOnUiThread(this::swapRefused);
+            }
+        });
+    }
+
+    private void swapRefused() {
+        switching = false;
+        refused = true;
+        phones = null;
+        refresh();
+    }
+
+    private void show(PhoneList list, String notice) {
+        phones = list;
+        rows.update(list, notice, switching);
+        if (dialog == null) openDialog();
+        else NativeDialog.resize(dialog, rows);
+    }
+
+    private void openDialog() {
+        dismissDialog();
+        dialog = NativeDialog.show(this, rows, (parent, view, position, id) -> {
+            if (rows.isEnabled(position)) swap(rows.getItem(position));
+        });
+        dialog.setOnDismissListener(dismissed -> finish());
     }
 
     private void dismissDialog() {
-        if (dialog != null) {
-            dialog.setOnDismissListener(null);
-            dialog.dismiss();
-            dialog = null;
-        }
-    }
-
-    private void updateRows() {
-        int previousCount = rows.getCount();
-        rows.update(snapshot, notice, switching);
-        if (!visible || isFinishing()) return;
-        if (dialog == null) {
-            showDialog();
-        } else if (previousCount != rows.getCount() && !NativeDialog.resize(dialog, rows)) {
-            // Older implementations may require a new popup to resize the list.
-            showDialog();
-        }
-    }
-
-    private void refresh() {
-        if (!visible || reading || switching || isFinishing()) return;
-        reading = true;
-        attempts++;
-        worker.execute(new Runnable() {
-            @Override public void run() {
-                try {
-                    long started = SystemClock.elapsedRealtime();
-                    final Projection.Snapshot data = projection.read();
-                    final long readMs = SystemClock.elapsedRealtime() - started;
-                    main.post(new Runnable() {
-                        @Override public void run() {
-                            reading = false;
-                            if (!visible || isFinishing() || switching) return;
-                            if (!firstList) {
-                                firstList = true;
-                                Log.i("PhoneSwap", "First live list in " + (SystemClock.elapsedRealtime() - openedAt)
-                                        + "ms after " + attempts + " reads (successful read " + readMs + "ms)");
-                            }
-                            if (!same(snapshot, data)) render(data);
-                            scheduleRead();
-                        }
-                    });
-                } catch (final Exception error) {
-                    main.post(new Runnable() {
-                        @Override public void run() { readFailed(error); }
-                    });
-                } catch (final LinkageError error) {
-                    main.post(new Runnable() {
-                        @Override public void run() { readFailed(error); }
-                    });
-                }
-            }
-        });
-    }
-
-    private void readFailed(Throwable error) {
-        reading = false;
-        if (!visible || isFinishing() || switching) return;
-        snapshot = null;
-        if (error instanceof StockProjection.NotReady) {
-            long elapsed = SystemClock.elapsedRealtime() - openedAt;
-            boolean waiting = elapsed < 4000;
-            notice = waiting ? "Checking connected phones…" : "Waiting for Bluetooth connections.";
-            // Binding normally takes a fraction of a second. Avoid waiting a full refresh interval
-            // before checking it again, then back off when Bluetooth really is unavailable.
-            scheduleRead(elapsed < 1000 ? 80 : waiting ? 200 : 750);
-            if (dialog == null && elapsed < LOADING_GRACE_MS) return;
-        } else {
-            Log.w("PhoneSwap", "Unable to read factory device connections", error);
-            notice = "Phone projection is unavailable on this head unit.";
-        }
-        updateRows();
-    }
-
-    private void scheduleRead() {
-        scheduleRead(REFRESH_MS);
-    }
-
-    private void scheduleRead(long delayMs) {
-        main.removeCallbacks(periodicRead);
-        main.postDelayed(periodicRead, delayMs);
-    }
-
-    private static boolean same(Projection.Snapshot before, Projection.Snapshot after) {
-        if (before == null || before.profile != after.profile || before.busy != after.busy
-                || before.phones.size() != after.phones.size()) return false;
-        for (int i = 0; i < before.phones.size(); i++) {
-            Projection.Phone a = before.phones.get(i);
-            Projection.Phone b = after.phones.get(i);
-            if (!a.address.equals(b.address) || !a.name.equals(b.name) || a.type != b.type
-                    || a.current != b.current || a.supported != b.supported
-                    || a.available != b.available) return false;
-        }
-        return true;
-    }
-
-    private void render(Projection.Snapshot data) {
-        snapshot = data;
-        int available = 0;
-        int current = 0;
-        for (Projection.Phone phone : data.phones) {
-            if (phone.current) current++;
-            else if (phone.selectable()) available++;
-        }
-        Log.d("PhoneSwap", "Phones=" + data.phones.size() + " current=" + current
-                + " available=" + available + " busy=" + data.busy);
-        notice = data.busy ? "Waiting for the current connection…"
-                : data.phones.isEmpty() ? "No paired phones." : null;
-        updateRows();
-    }
-
-    private void swap(final Projection.Phone phone, final int profile) {
-        if (switching || !visible || snapshot == null || snapshot.busy || !phone.selectable()) return;
-        switching = true;
-        main.removeCallbacks(periodicRead);
-        notice = "Switching phone…";
-        updateRows();
-        worker.execute(new Runnable() {
-            @Override public void run() {
-                try {
-                    projection.requestSwap(phone.address, profile, phone.type);
-                    main.post(new Runnable() {
-                        @Override public void run() { finish(); }
-                    });
-                } catch (final Exception error) {
-                    main.post(new Runnable() {
-                        @Override public void run() { switchFailed(error); }
-                    });
-                } catch (final LinkageError error) {
-                    main.post(new Runnable() {
-                        @Override public void run() { switchFailed(error); }
-                    });
-                }
-            }
-        });
-    }
-
-    private void switchFailed(Throwable error) {
-        if (!visible || isFinishing()) return;
-        Log.w("PhoneSwap", "Factory switch request unavailable", error);
-        switching = false;
-        snapshot = null;
-        notice = "Could not request the switch. Checking phones again…";
-        updateRows();
-        scheduleRead();
+        if (dialog == null) return;
+        dialog.setOnDismissListener(null);
+        dialog.dismiss();
+        dialog = null;
     }
 }

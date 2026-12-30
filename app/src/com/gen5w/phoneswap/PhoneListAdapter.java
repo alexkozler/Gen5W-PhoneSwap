@@ -22,25 +22,25 @@ import android.widget.TextView;
 /** Phone rows inside the factory popup. Text styles and selection colors come from the firmware. */
 final class PhoneListAdapter extends BaseAdapter {
     private static final int ROW_HEIGHT_DP = 82;
-    private Projection.Snapshot snapshot;
-    private String notice = "Checking connected phones…";
+    private PhoneList list;
+    private String notice;
     private boolean switching;
 
-    void update(Projection.Snapshot data, String status, boolean inProgress) {
-        snapshot = data;
-        notice = status;
-        switching = inProgress;
+    /** The phones, or null for none to show, under an optional line of text. */
+    void update(PhoneList list, String notice, boolean switching) {
+        this.list = list;
+        this.notice = notice;
+        this.switching = switching;
         notifyDataSetChanged();
     }
 
     @Override public int getCount() {
-        return (notice == null ? 0 : 1) + (snapshot == null ? 0 : snapshot.phones.size());
+        return (notice == null ? 0 : 1) + (list == null ? 0 : list.phones.size());
     }
 
-    @Override public Projection.Phone getItem(int position) {
+    @Override public PhoneList.Phone getItem(int position) {
         int index = position - (notice == null ? 0 : 1);
-        return snapshot == null || index < 0 || index >= snapshot.phones.size()
-                ? null : snapshot.phones.get(index);
+        return list == null || index < 0 || index >= list.phones.size() ? null : list.phones.get(index);
     }
 
     @Override public long getItemId(int position) { return position; }
@@ -48,14 +48,24 @@ final class PhoneListAdapter extends BaseAdapter {
     @Override public boolean areAllItemsEnabled() { return false; }
 
     @Override public boolean isEnabled(int position) {
-        Projection.Phone phone = getItem(position);
-        return phone != null && !switching && !snapshot.busy && phone.selectable();
+        PhoneList.Phone phone = getItem(position);
+        return phone != null && !switching && !list.busy && phone.selectable();
     }
 
     @Override public View getView(int position, View recycled, ViewGroup parent) {
         PhoneRow row = recycled instanceof PhoneRow ? (PhoneRow) recycled : new PhoneRow(parent);
         row.bind(getItem(position), notice, isEnabled(position), position < getCount() - 1);
         return row;
+    }
+
+    static String projection(PhoneList.Phone phone) {
+        return phone.type == PhoneList.Phone.CARPLAY ? "Apple CarPlay"
+                : phone.type == PhoneList.Phone.ANDROID_AUTO ? "Android Auto" : "Unavailable";
+    }
+
+    private static String status(PhoneList.Phone phone) {
+        return phone.current ? "✓ Current" : !phone.supported ? "Unavailable"
+                : phone.available ? "Available" : "Not connected";
     }
 
     static int rowHeight(Context context) { return dp(context, ROW_HEIGHT_DP); }
@@ -112,7 +122,7 @@ final class PhoneListAdapter extends BaseAdapter {
             addView(details, new LinearLayout.LayoutParams(0, -1, .40f));
         }
 
-        void bind(Projection.Phone phone, String notice, boolean selectable, boolean hasNext) {
+        void bind(PhoneList.Phone phone, String notice, boolean selectable, boolean hasNext) {
             setEnabled(selectable);
             showSeparator = hasNext;
             invalidate();
@@ -138,14 +148,9 @@ final class PhoneListAdapter extends BaseAdapter {
             type.setTextColor(phone.current ? ColorStateList.valueOf(nativeColors.getDefaultColor()) : nativeColors);
             status.setTextColor(phone.current ? ColorStateList.valueOf(currentColor) : nativeColors);
 
-            if (phone.type == 0) {
-                type.setText("Unavailable");
-                status.setVisibility(GONE);
-            } else {
-                type.setText(phone.projectionName());
-                status.setVisibility(VISIBLE);
-                status.setText(phone.current ? "✓ Current" : !phone.supported ? "Unavailable" : phone.status());
-            }
+            type.setText(projection(phone));
+            status.setVisibility(phone.type == 0 ? GONE : VISIBLE);
+            status.setText(status(phone));
         }
 
         @Override protected void dispatchDraw(Canvas canvas) {

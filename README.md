@@ -1,47 +1,49 @@
-# Phone Swap 0.1.4
+# Phone Swap
 
-Standalone NEMESIS application for quickly changing the phone running Android Auto or Apple CarPlay on an Android-based Gen5W head unit. The shortcut opens a factory-styled dialog over the current screen.
+<img src="package/icon.png" width="96" align="right" alt="">
 
-![Phone Swap icon](package/icon.png)
+Switch the phone that runs Android Auto or Apple CarPlay with two taps, without going through the settings. Phone Swap is a [NEMESIS](https://github.com/xwtk/hmg_nemesis) package for Hyundai, Kia and Genesis cars with a Gen5W head unit and wireless Android Auto or CarPlay.
 
-## Install and use
+It opens a small popup in the car's own style over whatever is on the screen, with the phones from Device Connections in the same order. The one in use is marked **✓ Current**, those that cannot be reached are grey. Tap another one and the car switches to it, just as if you had tapped its projection icon in Device Connections.
 
-1. Download `gen5w.phone.swap-0.1.4.zip` from the [latest release](https://github.com/alexkozler/Gen5W-PhoneSwap/releases/latest) and install it with NEMESIS. For a dedicated install USB, extract `Phone-Swap-0.1.4-USB.zip` from the same release to the root of the drive and install it in NEMESIS Manager.
-2. Open **Phone Swap** via its NEMESIS package's Launch action. With NEMESIS 1.17.3+, add **Phone Swap** (the entry with the package description) to the shortcut drawer through the Manager's existing shortcut settings.
-3. Open the shortcut and tap the other available phone. The active phone is marked **✓ Current** and cannot be selected. Phones without an available projection connection are greyed out. Cancel or Back closes the dialog.
+## Install
 
-The head unit must already support wireless Android Auto or Apple CarPlay. Initial testing should be done on a parked vehicle. The APK uses a single activity and the head unit's existing shared libraries. Install and launch it through NEMESIS Manager.
+1. Download the [latest release](https://github.com/alexkozler/Gen5W-PhoneSwap/releases/latest): `gen5w.phone.swap-….zip` to install with NEMESIS, or `Phone-Swap-…-USB.zip` to unpack onto an empty USB drive for NEMESIS Manager.
+2. Add **Phone Swap** to the shortcut drawer in NEMESIS Manager (NEMESIS 1.17.3 or newer), or open it there with Launch.
 
-## Integration
+Phones have to be paired and set up for projection in the car first. Try it parked the first time.
 
-The selector uses the factory `com.hkmc.app.PopupDialog.Builder` class in the automotive framework, with the system `hkmc_select_dialog_item` text style, popup width and divider resources. The two-column phone rows have larger touch targets, names on the left and the projection type/status on the right. The active phone uses the factory Bluetooth settings' connected-device color. The list scrolls within the popup when needed. If the dedicated popup class is unavailable or incompatible, the app uses the installed `android.app.AlertDialog`. On Gen5W firmware this class itself has a modified popup controller, and Phone Swap selects its larger native dialog type when the extension is present.
+## Good to know
 
-The app uses a transparent activity as the host and the actual factory dialog for its title, background and buttons. It reloads the native dialog on configuration changes. The NEMESIS package declares the activity's explicit component, so the APK does not register a generic Android launcher entry. This removes the duplicate listing in the NEMESIS 1.17.4 Shortcut Drawer. If a previous version's Android-app shortcut was already pinned, unpin that entry and choose the one with the package description.
+- It works with the car's own wireless projection and alongside [YAWL Wireless](https://github.com/alexkozler/Gen5W-YAWL). It needs neither YAWL nor any other package besides NEMESIS.
+- It only works while its popup is open, and changes none of the car's files.
+- The popup closes once the car has the request. The car then makes the connection, which takes as long as it does from Device Connections.
+- It is used in a car with software 260903. Other versions should work if they have the same Device Connections screen. If something is missing, the popup says so.
+- If something goes wrong, `logcat -d -s PhoneSwap` on the head unit shows what it did.
 
-Version 0.1.3 begins the asynchronous Bluetooth service binding as soon as the activity opens, checks readiness at 80 ms intervals during the first second, and backs off if Bluetooth is still unavailable. When the first read is quick, the popup opens directly on the phone list. A slower first read shows a loading row and expands the same popup when live data arrives. The regular refresh interval stays at 1.5 seconds, and available phones are revalidated on selection. Phone Swap logs first-list timing under the `PhoneSwap` logcat tag.
+## How it works
 
-On Gen5W S5W_M firmware `260903`, `HKMC_BtSettings` constructs the Device Connections list from the Broadcom Bluetooth connection manager's `IbtcmGetAutoConnectionPriorityOrder()` or `IbtcmGetPairedDeviceList()`. Phone Swap reads that same order and uses the factory projection manager to query each phone's record for the current driver profile.
+Phone Swap calls the same classes of the car's framework as the Device Connections screen: the Bluetooth connection manager for the phones and their order, the projection service for what each one can do, and the Android Auto and CarPlay managers for the one that runs. It listens to their events and reads the list again when one arrives, so there is no timer. A tap checks the phone once more and then makes the two calls the projection icon makes, `sendLastConnectionType` and `sendConnectPPFromBT`.
 
-The projection record (`WLDeviceInfo`) supplies its AA/CarPlay type and whether projection is enabled. Live state comes from the factory AA and CarPlay managers and the Bluetooth manager, including `isWLDeviceReadyState()`, connected Bluetooth devices and the SPP connection. A paired phone that is absent, has disabled projection, or lacks a projection record is unavailable in the shortcut. An active session with an unidentified phone is treated as busy until the identity becomes available.
+| Folder | |
+| --- | --- |
+| `app/src` | the app; `CarProjection` is everything that touches the car |
+| `app/car` | signatures of the car's classes, to compile against; not in the app |
+| `tests/car` | a simulated car, for trying the app on an emulator |
+| `package` | the NEMESIS package, and the one place for the version |
 
-On tap the application rechecks the target, profile and live state, then calls `PPManager.sendLastConnectionType(address, null, true)` followed by `PPManager.sendConnectPPFromBT(address, null)`. This is the request sequence used by the factory Device Connections projection icon. The firmware's PhoneProjection service selects its own connect or connect-another-device operation. Closing the dialog means the request was submitted. Session establishment and any subsequent factory prompts are handled by the vehicle software.
+## Build
 
-The Gen5W KitKat framework queries running tasks during `Activity.finish()` as it returns to the previous screen. Version 0.1.4 declares `android.permission.GET_TASKS` on API 19 so that the framework can complete this call. Phone Swap itself makes no running-task queries.
+With Python 3, JDK 21 and the Android SDK (platform 36, build tools 36.1.0):
 
-These calls are made by reflection against the head unit's installed framework. The app includes no copied factory APKs, JARs, proprietary resources or mock device data in its release build. If the required interfaces cannot be loaded, it displays an unavailable message. Compatibility with other firmware and wireless-projection packages depends on their stock Device Connections implementation.
+```
+python build.py --new-key
+```
 
-## Verification
+The packages land in `dist`. `ANDROID_HOME` and `JAVA_HOME`, or `--sdk` and `--jdk`, say where the tools are. `--new-key` makes a signing key of your own in `keys` the first time. The car only updates an app signed with the same key, so uninstall the released one before you install your own.
 
-Car testing confirmed that Phone Swap could open over Android Auto, show the devices and projection availability from Device Connections, and submit working switch requests. Later car logs showed the Gen5W framework throwing a `GET_TASKS` permission error as the activity closed after submitting a switch. An Android 4.4.2 emulator upgrade from 0.1.3 to 0.1.4 granted the permission, and the dialog closed after simulated swaps. The 0.1.4 close fix still needs a head-unit test.
+`python build.py --preview` builds the app with the simulated car into `build/preview`, for an Android 4.4 emulator. Never install that one in a car.
 
-Version 0.1.2 was tested on an Android 4.4.2 emulator at 1280x480. Disabled rows resist taps, selectable rows close the dialog, and a six-phone list scrolls while keeping Cancel visible. The OEM API shim exercised the factory-builder path. Upgrading from 0.1.1 removes the generic Android launcher activity registration while the explicit component launch still works. The release displays the unavailable message when the factory projection framework is absent. The 0.1.3 startup test simulated a 350 ms factory manager delay and verified that the phone list arrived in about half a second with only one popup creation. Actual car startup timing still requires measurement on the head unit.
+## License
 
-Hardware access is required to verify the factory popup appearance, Bluetooth manager binding, stock projection record access, and the actual AA/CarPlay handover for each projection implementation. On the first car test, compare the names, order, and available/current states against the native Device Connections list, then try a swap with both phones present. `logcat -d -s PhoneSwap` on the head unit records which popup implementation loaded, along with service-loading or request exceptions.
-
-For UI testing, `python build.py --preview` builds a separate local-only test APK with three sample devices under `build/preview/`. `python build.py --preview-oem` additionally supplies a test-only shim for the factory popup builder, so its reflective integration can be exercised on the emulator. Both previews use Android's own dialog rendering on the emulator. The factory dialog's visual appearance and actual projection handover require a head unit. Never install either preview in the vehicle.
-
-## Build from source
-
-Run `python build.py` with JDK 21, Android SDK platform 36 and build-tools 36.1.0. Set `ANDROID_HOME` and `JAVA_HOME` to your local installs, or pass `--sdk` and `--jdk`. Use `--platform` and `--build-tools` to select installed toolchain versions. The script builds the NEMESIS archives directly. You can also pass `--packager` with the path to NEMESIS's package builder.
-
-The APK targets KitKat API 19. A local development signing key is created in `build/` and reused on subsequent builds. `dist/` contains the signed app and both NEMESIS installation archives. The GitHub release builds use the project's signing key, so a locally signed APK can only update a build signed with the same local key.
+[GPL-3.0](LICENSE)
