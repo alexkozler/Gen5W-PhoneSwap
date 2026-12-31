@@ -11,15 +11,27 @@ It opens a small popup in the car's own style over whatever is on the screen, wi
 1. Download the [latest release](https://github.com/alexkozler/Gen5W-PhoneSwap/releases/latest): `gen5w.phone.swap-….zip` to install with NEMESIS, or `Phone-Swap-…-USB.zip` to unpack onto an empty USB drive for NEMESIS Manager.
 2. Add **Phone Swap** to the shortcut drawer in NEMESIS Manager (NEMESIS 1.17.3 or newer), or open it there with Launch.
 
-Phones have to be paired and set up for projection in the car first. Try it parked the first time.
+Wireless projection has to be turned on in the car, and the phones paired and set up for it. No Gen5W software checked [below](#where-it-works) has it on from the factory: a package such as [YAWL Wireless](https://github.com/alexkozler/Gen5W-YAWL) turns it on. Without it, Phone Swap only says that phone projection is unavailable. Try it parked the first time.
 
 ## Good to know
 
-- It works with the car's own wireless projection and alongside [YAWL Wireless](https://github.com/alexkozler/Gen5W-YAWL). It needs neither YAWL nor any other package besides NEMESIS.
+- It does not depend on YAWL: it uses the car's own projection service, whichever package turned wireless projection on.
 - It only works while its popup is open, and changes none of the car's files.
 - The popup closes once the car has the request. The car then makes the connection, which takes as long as it does from Device Connections.
-- It is used in a car with software 260903. Other versions should work if they have the same Device Connections screen. If something is missing, the popup says so.
 - If something goes wrong, `logcat -d -s PhoneSwap` on the head unit shows what it did.
+
+## Where it works
+
+| | Software Phone Swap was checked against |
+| --- | --- |
+| Hyundai | North America 260206, 260507, 260903 · Korea 260902, 261103 · Middle East 251202 · India 260430 · Brazil 260415 |
+| Ioniq | North America 250818, 260507, 260903 · Korea 260902, 261103 |
+| Kia | North America 260206, 260507, 260903 · Korea 260902 · Middle East 251202 |
+| Genesis | North America 260206, 260507, 260903 · Korea 260902 · Middle East 260326 |
+
+Checked means that everything Phone Swap calls is in that software and works the same way, compared on a PC. It is used in a 2022 Hyundai Ioniq 5 with software 260903.
+
+It does not work with Ioniq, North America 230616 and 231215: that software has no call to switch the phone.
 
 ## How it works
 
